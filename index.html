@@ -204,6 +204,40 @@ textarea.in{min-height:80px}
 .cal-g button{height:52px;border:0;border-radius:12px;background:#fff;font-size:18px}
 .cal-g button.tod{box-shadow:inset 0 0 0 2px var(--g2)}
 .cal-g button.sel{background:var(--g);color:#fff;font-weight:700}
+#print-root{display:none}
+body.pr-open{overflow:hidden}
+body.pr-open #print-root{display:block;position:fixed;inset:0;z-index:400;background:#e4e8e5;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.rp-bar{position:sticky;top:0;z-index:2;display:flex;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;background:#fff;border-bottom:1px solid var(--line)}
+.rp{max-width:820px;margin:20px auto;background:#fff;color:#1a1a1a;padding:40px 44px;font-size:14px;line-height:1.55;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+@media(max-width:700px){.rp{padding:22px 16px;margin:10px}}
+.rp-h{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid var(--g);padding-bottom:10px;margin-bottom:16px}
+.rp-brand{color:var(--g);font-weight:700;font-size:15px;letter-spacing:2px}
+.rp h1{margin:2px 0 0;font-size:26px}
+.rp-meta{color:#666;font-size:13px}
+.rp-info{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 24px;margin-bottom:16px}
+.rp-info div{display:flex;gap:10px}.rp-info span{color:#666;min-width:64px}
+.rp-kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:8px}
+.rp-kpi div{border:1px solid #dfe3df;border-radius:10px;padding:10px 12px}
+.rp-kpi span{display:block;color:#666;font-size:12.5px}.rp-kpi b{font-size:20px}
+.rp-kpi .hl{background:#e7f3ee;border-color:#bfdccd}.rp-kpi .hl b{color:var(--g)}
+.rp h2{font-size:17px;margin:24px 0 6px;color:var(--g);border-bottom:1px solid #dfe3df;padding-bottom:4px}
+.rp h3{font-size:14.5px;margin:14px 0 4px}
+.rp-t{width:100%;border-collapse:collapse;font-size:13.5px}
+.rp-t th{text-align:left;color:#666;font-weight:600;font-size:12.5px;padding:5px 6px;border-bottom:1px solid #cfd5d0;background:#f5f7f5}
+.rp-t td{padding:6px;border-bottom:1px solid #eceeec}
+.rp-t .n{text-align:right;white-space:nowrap}
+.rp-t tfoot td{border-top:1px solid #cfd5d0;border-bottom:0}
+.rp-sum{display:flex;justify-content:space-between;margin-top:10px;padding:8px 10px;background:#f5f7f5;border-radius:8px;font-size:15px}
+.rp-final td{font-size:15px;padding:9px 6px}
+.rp-final .big td{font-size:18px;border-top:2px solid #1a1a1a}
+.rp-final .acc td{background:#fdf6e8;font-weight:700}
+.rp-empty{color:#888}.rp-note{white-space:normal;border:1px solid #dfe3df;border-radius:8px;padding:10px 12px}
+.rp-sign{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px}
+.rp-sign div{border-top:1px solid #999;padding-top:6px;color:#666;font-size:13px}
+.rp-foot{color:#888;font-size:12px;margin-top:18px}
+@media print{html,body{background:#fff!important}.rp-keep{break-inside:avoid}body.pr-open>*:not(#print-root){display:none!important}body.pr-open #print-root{position:static;background:#fff;overflow:visible}
+  .rp-bar,.rp-tip{display:none!important}.rp{box-shadow:none;margin:0;padding:0;max-width:none}.rp-t tr,.rp-kpi,.rp-sum{break-inside:avoid}.rp h2,.rp h3{break-after:avoid}
+  @page{size:A4;margin:14mm}}
 #toast{position:fixed;left:50%;bottom:calc(100px + var(--safe-b));transform:translateX(-50%);z-index:300;background:#1d2421;color:#fff;
   padding:12px 18px;border-radius:12px;font-size:15px;max-width:90vw;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1} #toast.err{background:var(--red)}
@@ -1389,7 +1423,7 @@ function eventSectionHtml(ev, d) {
   const groups = {}; (d.uses || []).forEach(m => (groups[m.group_id] = groups[m.group_id] || []).push(m));
   const line = (l, val, cls = '') => `<div class="row ${cls}"><span>${l}</span><span>${money(val)}</span></div>`;
   return `<div class="card" style="margin-bottom:12px"><div class="row" style="padding-top:0"><div><b style="font-size:19px">${esc(ev.name)}</b><div class="mut">${ev.start_date}${ev.end_date && ev.end_date !== ev.start_date ? ' ～ ' + ev.end_date : ''}・${esc(chn(ev.channel_id)?.name || '')}${ev.location ? '・' + esc(ev.location) : ''}</div></div>
-      <button class="btn sm sec" data-act="editEvent" data-id="${ev.id}">編輯</button></div>
+      <span style="display:flex;gap:8px"><button class="btn sm" data-ev-pdf>匯出 PDF 報表</button><button class="btn sm sec" data-act="editEvent" data-id="${ev.id}">編輯</button></span></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn" data-ev-add="sale">${I.cart}記錄賣出的商品</button><button class="btn sec" data-ev-add="inc">${I.coin}記錄收入</button><button class="btn sec" data-ev-add="use">${I.box}記錄用料</button><button class="btn sec" data-ev-add="labor">${I.money}記錄人力</button><button class="btn sec" data-ev-add="exp">其他支出</button></div></div>
     <div class="stats stats3">
       <div class="card stat"><div class="lbl">收入合計</div><div class="val">${money(P.revenue)}</div></div>
@@ -1412,6 +1446,7 @@ function eventSectionHtml(ev, d) {
     ${(d.exps || []).length ? `<div class="sec-title"><h2>人力與支出明細</h2></div><div class="card">${d.exps.map(x => `<div class="row" data-ev-exp="${x.id}" style="cursor:pointer"><div><b>${esc(cat(x.category_id)?.name || '支出')}</b><div class="mut" style="font-size:14px">${x.spent_on}${x.note ? '・' + esc(x.note) : ''}</div></div><b class="big neg">−${money(x.amount)}</b></div>`).join('')}</div>` : ''}`;
 }
 function bindEventSection(ev, d) {
+  $$('[data-ev-pdf]').forEach(b => b.onclick = () => eventReportOptions(ev, d));
   const laborCat = D.categories.find(c => c.kind === 'expense' && c.name === '人力')?.id;
   const courseCat = D.categories.find(c => c.kind === 'income' && c.name === '課程')?.id;
   const evDate = ev.start_date <= today() && today() <= (ev.end_date || ev.start_date) ? today() : ev.start_date;
@@ -1468,6 +1503,88 @@ function bulkSaleForm(ev, defDay) {
         has_invoice: false, invoice_no: '', shipping_income: 0, shipping_cost: 0, platform_fee: 0, ship_status: null, note: '場次補登', items } }));
       md.close(); await refresh(); toast(`已記錄 ${items.length} 樣商品`);
     } });
+}
+
+// ====================== 場次 PDF 報表 ======================
+function eventReportOptions(ev, d) {
+  let pct = 30; try { pct = +(localStorage.getItem('rptPct') || 30); } catch (e) { }
+  openModal({ title: '匯出場次報表', okText: '產生報表', body: `
+    <div class="card" style="margin-bottom:14px"><b>${esc(ev.name)}</b><div class="mut" style="font-size:14px">產生後可以列印，或存成 PDF</div></div>
+    <label class="check"><input type="checkbox" id="r-on" checked><span>計算淨利提撥（公司儲蓄）</span></label>
+    <div id="r-w" class="box" style="margin-top:10px">
+      <div class="fr"><div class="f" style="margin:0"><label>提撥比例（%）</label><input class="in" id="r-p" inputmode="decimal" value="${pct}"></div>
+        <div class="f" style="margin:0"><label>&nbsp;</label><label class="check"><input type="checkbox" id="r-b" checked><span>其餘金額列為獎金</span></label></div></div>
+      <p class="hint" id="r-prev"></p></div>
+    <label class="check" style="margin:12px 0"><input type="checkbox" id="r-d" checked><span>附上每一筆銷售明細</span></label>
+    <div class="f"><label>報表備註（選填）</label><textarea class="in" id="r-n" placeholder="例如：獎金分配給 OOO、OOO"></textarea></div>`,
+    onMount: (md, el) => {
+      const net = eventPnl(ev, d).net;
+      const upd = () => { const on = $('#r-on', el).checked, p = num(v(el, '#r-p')); $('#r-w', el).classList.toggle('hidden', !on);
+        const base = Math.max(0, net), save = base * p / 100;
+        $('#r-prev', el).innerHTML = net > 0 ? `淨利 ${money(net)} → 提撥 ${money(save)}${$('#r-b', el).checked ? `，獎金 ${money(base - save)}` : ''}` : `這個場次目前淨利是 ${money(net)}，沒有可提撥的金額`; };
+      ['#r-on', '#r-b'].forEach(s => $(s, el).onchange = upd); $('#r-p', el).oninput = upd; upd();
+    },
+    onOk: async md => {
+      const el = md.el, p = num(v(el, '#r-p'));
+      if ($('#r-on', el).checked && (p < 0 || p > 100)) throw new Error('提撥比例請填 0～100');
+      try { localStorage.setItem('rptPct', String(p)); } catch (e) { }
+      const opt = { split: $('#r-on', el).checked, pct: p, bonus: $('#r-b', el).checked, detail: $('#r-d', el).checked, note: v(el, '#r-n').trim() };
+      md.close(); showEventReport(ev, d, opt);
+    } });
+}
+function eventReportHtml(ev, d, opt) {
+  const P = eventPnl(ev, d), r = P.r, rows = d.rows || [], incs = d.incs || [], uses = d.uses || [], exps = d.exps || [];
+  const laborCat = D.categories.find(c => c.kind === 'expense' && c.name === '人力')?.id;
+  const labor = exps.filter(x => x.category_id === laborCat), others = exps.filter(x => x.category_id !== laborCat);
+  const prodAgg = {}; rows.forEach(x => (x.sale_items || []).forEach(i => { const o = prodAgg[i.product_id] = prodAgg[i.product_id] || { q: 0, amt: 0, cost: 0 }; o.q += +i.qty; o.amt += i.qty * i.unit_price; o.cost += i.qty * i.unit_cost; }));
+  const useAgg = {}; uses.forEach(m => { const k = m.material_id ? 'm:' + m.material_id : 'p:' + m.product_id; const o = useAgg[k] = useAgg[k] || { q: 0, cost: 0 }; o.q += -m.qty_change; o.cost += -m.qty_change * m.unit_cost; });
+  const disc = rows.reduce((s, x) => s + +x.discount, 0);
+  const M = n => money(n), dates = `${ev.start_date}${ev.end_date && ev.end_date !== ev.start_date ? ' ～ ' + ev.end_date : ''}`;
+  const tbl = (head, body, foot) => `<table class="rp-t"><thead><tr>${head.map((h, i) => `<th${i ? ' class="n"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ''}</table>`;
+  const tr = (cells, cls = '') => `<tr class="${cls}">${cells.map((c, i) => `<td${i ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`;
+  const base = Math.max(0, P.net), save = opt.split ? base * opt.pct / 100 : 0;
+  let h = `<div class="rp-h"><div><div class="rp-brand">花花公子</div><h1>場次收支報表</h1></div><div class="rp-meta">產生日期 ${today()}</div></div>
+    <div class="rp-info"><div><span>場次名稱</span><b>${esc(ev.name)}</b></div><div><span>日期</span><b>${dates}</b></div><div><span>通路</span><b>${esc(chn(ev.channel_id)?.name || '—')}</b></div>${ev.location ? `<div><span>地點</span><b>${esc(ev.location)}</b></div>` : ''}</div>
+    <div class="rp-kpi"><div><span>收入合計</span><b>${M(P.revenue)}</b></div><div><span>成本合計</span><b>${M(P.costTotal)}</b></div><div class="hl"><span>淨利</span><b>${M(P.net)}</b></div>${opt.split ? `<div><span>提撥 ${qf(opt.pct)}%</span><b>${M(save)}</b></div>` : ''}</div>`;
+  // 收入
+  h += `<h2>一、收入</h2>`;
+  const prodRows = Object.entries(prodAgg).sort((a, b) => b[1].amt - a[1].amt);
+  if (prodRows.length) h += `<h3>商品銷售</h3>` + tbl(['商品', '數量', '平均單價', '金額'], prodRows.map(([pid, o]) => tr([esc(prod(pid)?.name || '?'), `${qf(o.q)} ${esc(prod(pid)?.unit || '')}`, M(o.amt / o.q), M(o.amt)])).join('') + (disc ? tr(['折扣', '', '', '−' + M(disc)]) : ''), tr(['<b>商品銷售小計</b>', '', '', `<b>${M(r.net)}</b>`]));
+  if (incs.length) h += `<h3>課程／活動收入</h3>` + tbl(['日期', '項目', '說明', '金額'], incs.map(x => tr([x.received_on, esc(cat(x.category_id)?.name || '收入'), esc(x.note || ''), M(x.amount)])).join(''), tr(['<b>小計</b>', '', '', `<b>${M(P.inc)}</b>`]));
+  if (r.shipIn) h += `<h3>運費收入</h3>` + tbl(['項目', '金額'], tr(['向客人收取的運費', M(r.shipIn)]));
+  if (!prodRows.length && !incs.length && !r.shipIn) h += `<p class="rp-empty">沒有收入紀錄</p>`;
+  h += `<div class="rp-sum"><span>收入合計</span><b>${M(P.revenue)}</b></div>`;
+  // 成本
+  h += `<h2>二、成本與支出</h2>`;
+  if (prodRows.length) h += `<h3>賣出商品的成本</h3>` + tbl(['商品', '數量', '成本'], prodRows.map(([pid, o]) => tr([esc(prod(pid)?.name || '?'), `${qf(o.q)} ${esc(prod(pid)?.unit || '')}`, M(o.cost)])).join(''), tr(['<b>小計</b>', '', `<b>${M(r.cost)}</b>`]));
+  const useRows = Object.entries(useAgg);
+  if (useRows.length) h += `<h3>活動用料</h3>` + tbl(['材料', '數量', '成本'], useRows.map(([k, o]) => { const [t, id] = k.split(':'), it = t === 'm' ? mat(id) : prod(id); return tr([esc(it?.name || '?'), `${qf(o.q)} ${esc(it?.unit || '')}`, M(o.cost)]); }).join(''), tr(['<b>小計</b>', '', `<b>${M(P.useCost)}</b>`]));
+  if (labor.length) h += `<h3>人力</h3>` + tbl(['日期', '說明', '金額'], labor.map(x => tr([x.spent_on, esc(x.note || ''), M(x.amount)])).join(''), tr(['<b>小計</b>', '', `<b>${M(P.labor)}</b>`]));
+  const fixed = [];
+  if (+ev.booth_fee) fixed.push(['攤位費／場地費', '', +ev.booth_fee]);
+  others.forEach(x => fixed.push([esc(cat(x.category_id)?.name || '其他支出'), esc(x.note || ''), +x.amount]));
+  if (r.shipCost || r.fee) fixed.push(['運費與平台手續費', '', r.shipCost + r.fee]);
+  if (fixed.length) h += `<h3>其他支出</h3>` + tbl(['項目', '說明', '金額'], fixed.map(([a, b, c]) => tr([a, b, M(c)])).join(''), tr(['<b>小計</b>', '', `<b>${M(fixed.reduce((s, x) => s + x[2], 0))}</b>`]));
+  if (!prodRows.length && !useRows.length && !labor.length && !fixed.length) h += `<p class="rp-empty">沒有成本紀錄</p>`;
+  h += `<div class="rp-sum"><span>成本合計</span><b>${M(P.costTotal)}</b></div>`;
+  // 淨利與分配
+  h += `<div class="rp-keep"><h2>三、淨利${opt.split ? '與分配' : ''}</h2><table class="rp-t rp-final"><tbody>
+    ${tr(['收入合計', M(P.revenue)])}${tr(['減：成本合計', '−' + M(P.costTotal)])}${tr(['<b>淨利</b>', `<b>${M(P.net)}</b>`], 'big')}
+    ${opt.split ? (P.net > 0 ? tr([`提撥公司儲蓄（淨利 × ${qf(opt.pct)}%）`, M(save)], 'acc') + (opt.bonus ? tr([`獎金（淨利 × ${qf(100 - opt.pct)}%）`, M(base - save)], 'acc') : '') : tr(['本場次沒有淨利，不提撥', M(0)])) : ''}
+    </tbody></table></div>`;
+  if (opt.detail && rows.length) h += `<h2>附錄：每一筆銷售</h2>` + tbl(['日期', '收款', '商品', '金額'], rows.slice().sort((a, b) => String(a.sold_at).localeCompare(String(b.sold_at))).map(x => tr([`${x.sold_on} ${hm(x.sold_at)}`, PAY[x.payment_method] || '', esc((x.sale_items || []).map(i => `${prod(i.product_id)?.name || '?'}×${qf(i.qty)}`).join('、')) + (+x.discount ? `（折 ${M(x.discount)}）` : ''), M(x.total)])).join(''));
+  if (opt.note) h += `<h2>備註</h2><p class="rp-note">${esc(opt.note).replace(/\n/g, '<br>')}</p>`;
+  h += `<div class="rp-sign"><div>製表</div><div>確認</div></div><p class="rp-foot">金額單位：新台幣。商品成本與用料成本依平均進價計算。</p>`;
+  return h;
+}
+function showEventReport(ev, d, opt) {
+  let root = $('#print-root'); if (!root) { root = document.createElement('div'); root.id = 'print-root'; document.body.appendChild(root); }
+  root.innerHTML = `<div class="rp-bar"><button class="btn sec" id="rp-x">關閉</button><span style="flex:1"></span><button class="btn" id="rp-p">列印／存成 PDF</button></div><div class="rp">${eventReportHtml(ev, d, opt)}</div>
+    <p class="hint rp-tip" style="text-align:center;margin:0 0 30px">在 iPad 上：按「列印／存成 PDF」→ 在預覽畫面按右上角「分享」→「儲存到檔案」，就是一份 PDF</p>`;
+  document.body.classList.add('pr-open'); root.scrollTop = 0;
+  const prevTitle = document.title;
+  $('#rp-x').onclick = () => { document.body.classList.remove('pr-open'); root.innerHTML = ''; document.title = prevTitle; };
+  $('#rp-p').onclick = () => { document.title = `${ev.name}_場次報表_${ev.start_date}`; window.print(); setTimeout(() => (document.title = prevTitle), 1500); };
 }
 
 // ====================== 報表 ======================
