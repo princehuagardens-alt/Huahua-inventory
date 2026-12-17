@@ -238,6 +238,8 @@ body.pr-open #print-root{display:block;position:fixed;inset:0;z-index:400;backgr
 @media print{html,body{background:#fff!important}.rp-keep{break-inside:avoid}body.pr-open>*:not(#print-root){display:none!important}body.pr-open #print-root{position:static;background:#fff;overflow:visible}
   .rp-bar,.rp-tip{display:none!important}.rp{box-shadow:none;margin:0;padding:0;max-width:none}.rp-t tr,.rp-kpi,.rp-sum{break-inside:avoid}.rp h2,.rp h3{break-after:avoid}
   @page{size:A4;margin:14mm}}
+.pickbtn{text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;overflow:hidden;white-space:nowrap}
+.pickbtn::after{content:"";flex-shrink:0;width:8px;height:8px;border-right:2px solid #888;border-bottom:2px solid #888;transform:rotate(45deg);margin:-4px 4px 0 0}
 #toast{position:fixed;left:50%;bottom:calc(100px + var(--safe-b));transform:translateX(-50%);z-index:300;background:#1d2421;color:#fff;
   padding:12px 18px;border-radius:12px;font-size:15px;max-width:90vw;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1} #toast.err{background:var(--red)}
@@ -328,7 +330,7 @@ const UI = { tab: 'home', mView: 'list', pView: 'list', mSearch: '', pSearch: ''
 try { Object.assign(UI, JSON.parse(localStorage.getItem('ui') || '{}'), { mSearch: '', pSearch: '' }); } catch (e) { }
 UI.day = null;
 const defDate = () => (UI.tab === 'home' && UI.day) || today();
-const saveUI = () => { try { localStorage.setItem('ui', JSON.stringify({ tab: UI.tab, mView: UI.mView, pView: UI.pView })); } catch (e) { } };
+const saveUI = () => { try { localStorage.setItem('ui', JSON.stringify({ tab: UI.tab, mView: UI.mView, pView: UI.pView, purMode: UI.purMode })); } catch (e) { } };
 
 const mat = id => D.materials.find(x => x.id === id);
 const prod = id => D.products.find(x => x.id === id);
@@ -410,15 +412,17 @@ async function ensureDefaults() {
   if (!D.categories.length) {
     const rows = [];
     [['material', ['植物', '資材', '食品原料', '包材']], ['product', ['植物類', '加工食品', '手作商品']],
-    ['expense', ['攤位費', '油錢', '包材', '器具設備', '人力', '雜支']], ['income', ['場地租借', '農遊活動', '課程']]]
+    ['expense', ['攤位費', '油錢', '包材', '器具設備', '人力', '稅金', '手續費', '雜支', '其他']], ['income', ['場地租借', '農遊活動', '課程']]]
       .forEach(([kind, names]) => names.forEach((name, i) => rows.push({ kind, name, sort: i })));
     await q(sb.from('categories').insert(rows)); changed = true;
   }
   if (!D.channels.length) {
     await q(sb.from('channels').insert(['市集', '農場現場', '課程', '線上商店'].map((name, i) => ({ name, sort: i })))); changed = true;
   }
-  if (D.categories.length && !D.categories.some(c => c.kind === 'expense' && c.name === '器具設備')) { await q(sb.from('categories').insert({ kind: 'expense', name: '器具設備', sort: 10 })); changed = true; }
-  if (D.categories.length && !D.categories.some(c => c.kind === 'expense' && c.name === '人力')) { await q(sb.from('categories').insert({ kind: 'expense', name: '人力', sort: 11 })); changed = true; }
+  if (D.categories.length) {
+    const need = [['器具設備', 10], ['人力', 11], ['稅金', 12], ['手續費', 13], ['其他', 20]].filter(([n]) => !D.categories.some(c => c.kind === 'expense' && c.name === n));
+    if (need.length) { await q(sb.from('categories').insert(need.map(([name, sort]) => ({ kind: 'expense', name, sort })))); changed = true; }
+  }
   if (changed) await loadAll();
 }
 
@@ -530,10 +534,49 @@ function pickDate(cur, done) {
 }
 const unitList = id => `<datalist id="${id}">${UNITS.map(u => `<option value="${u}">`).join('')}</datalist>`;
 
+// ====================== 搜尋（支援注音選字）與選擇器 ======================
+function bindSearch(inp, fn) {
+  if (!inp) return;
+  let comp = false;
+  inp.addEventListener('compositionstart', () => { comp = true; });
+  inp.addEventListener('compositionend', () => { comp = false; fn(inp.value); });
+  inp.addEventListener('input', e => { if (!comp && !e.isComposing) fn(inp.value); });
+}
+const pickLabel = k => { if (!k) return ''; const [t, id] = k.split(':'); const it = t === 'm' ? mat(id) : prod(id); return it ? `${it.name}（${it.unit}）` : '（已刪除）'; };
+const pickBtn = (attr, i, k, ph) => `<button type="button" class="in pickbtn" ${attr}="${i}">${k ? esc(pickLabel(k)) : `<span class="mut">${ph}</span>`}</button>`;
+function pickItem({ types = ['m'], prodFilter = () => true, title = '選擇原料', onPick, allowNew = true, supplierFirst = '' }) {
+  const st = { t: types[0], cat: '', s: '' };
+  openModal({ title, wide: true, body: `
+    ${types.length > 1 ? '<div class="seg" id="pk-t" style="display:flex;margin-bottom:10px"><button type="button" data-t="m" style="flex:1">原料</button><button type="button" data-t="p" style="flex:1">商品</button></div>' : ''}
+    <div class="toolbar"><input class="search" id="pk-s" placeholder="搜尋名稱">${allowNew && types.includes('m') ? '<button type="button" class="btn sm sec" id="pk-new">＋ 新增原料</button>' : ''}</div>
+    <div class="chips" id="pk-c"></div><div id="pk-l"></div>`,
+    onMount: (md, el) => {
+      const drawChips = () => {
+        const cs = cats(st.t === 'm' ? 'material' : 'product');
+        $('#pk-c', el).innerHTML = `<button type="button" class="chip ${!st.cat ? 'on' : ''}" data-c="">全部</button>` + cs.map(c => `<button type="button" class="chip ${st.cat === c.id ? 'on' : ''}" data-c="${c.id}">${esc(c.name)}</button>`).join('') + `<button type="button" class="chip ${st.cat === '_none' ? 'on' : ''}" data-c="_none">未分類</button>`;
+        $$('[data-c]', el).forEach(b => b.onclick = () => { st.cat = b.dataset.c; drawChips(); drawList(); });
+      };
+      const drawList = () => {
+        const q0 = st.s.trim().toLowerCase();
+        let list = st.t === 'm' ? D.materials.filter(m => !m.archived) : D.products.filter(p => !p.archived && prodFilter(p));
+        list = list.filter(x => (!st.cat || (st.cat === '_none' ? !x.category_id : x.category_id === st.cat)) && (!q0 || x.name.toLowerCase().includes(q0)));
+        if (supplierFirst && st.t === 'm') list = list.slice().sort((a, b) => ((b.supplier_id === supplierFirst) - (a.supplier_id === supplierFirst)) || byName(a, b));
+        $('#pk-l', el).innerHTML = list.map(x => { const qn = st.t === 'm' ? mQty(x.id) : available(x);
+          return `<button type="button" class="item" style="margin-bottom:8px" data-k="${st.t}:${x.id}">${photo(x.photos)}<div class="meta"><div class="name">${esc(x.name)}</div><div class="sub">${esc(cat(x.category_id)?.name || '未分類')}${qn != null ? `・庫存 ${qf(qn)} ${esc(x.unit)}` : ''}${st.t === 'm' && supplierFirst && x.supplier_id === supplierFirst ? '・<span class="pos">這家供應商</span>' : ''}</div></div></button>`; }).join('') || '<div class="empty">沒有符合的項目</div>';
+        $$('[data-k]', el).forEach(b => b.onclick = () => { md.close(); onPick(b.dataset.k); });
+      };
+      if (types.length > 1) $$('#pk-t button', el).forEach(b => { b.classList.toggle('on', b.dataset.t === st.t);
+        b.onclick = () => { st.t = b.dataset.t; st.cat = ''; $$('#pk-t button', el).forEach(z => z.classList.toggle('on', z === b)); $('#pk-new', el)?.classList.toggle('hidden', st.t !== 'm'); drawChips(); drawList(); }; });
+      bindSearch($('#pk-s', el), val => { st.s = val; drawList(); });
+      const nb = $('#pk-new', el); if (nb) nb.onclick = () => { md.close(); materialForm(null, nid => onPick('m:' + nid)); };
+      drawChips(); drawList();
+    } });
+}
+
 // ====================== 畫面框架 ======================
 function render() {
   if (!USER) return renderLogin();
-  const tabs = [['home', '首頁', I.home], ['sales', '銷售', I.cart], ['products', '商品', I.bag], ['materials', '原料', I.box], ['purchases', '進貨', I.truck], ['reports', '報表', I.chart], ['more', '設定', I.gear]];
+  const tabs = [['home', '首頁', I.home], ['sales', '銷售', I.cart], ['products', '商品', I.bag], ['materials', '原料', I.box], ['purchases', '進貨支出', I.truck], ['reports', '報表', I.chart], ['more', '設定', I.gear]];
   const views = { home: viewHome, sales: viewSales, reports: viewReports, products: viewProducts, materials: viewMaterials, purchases: viewPurchases, more: viewMore };
   const { title, action, html } = views[UI.tab]();
   $('#app').innerHTML = `<div class="top"><div class="top-in"><h1>${esc(title)}</h1>${action || ''}</div></div><div class="wrap">${html}</div>
@@ -544,7 +587,7 @@ function render() {
 function bindActions(root) {
   $$('[data-act]', root).forEach(el => el.onclick = e => { e.stopPropagation(); ACT[el.dataset.act](el.dataset, el); });
 }
-async function refresh() { POS.list = null; RPT.key = ''; await loadAll(); render(); }
+async function refresh() { POS.list = null; RPT.key = ''; EXPM.key = ''; await loadAll(); render(); }
 
 // ---------- 登入 ----------
 function renderLogin() {
@@ -618,7 +661,7 @@ function viewHome() {
     <div class="sec-title"><h2>這天的進貨單</h2></div>
     ${!loaded ? '<div class="empty">載入中…</div>' : DAY.purchases.length ? `<div class="grid">${DAY.purchases.map(purchaseCard).join('')}</div>` : '<div class="empty">這天沒有進貨</div>'}
     <div class="sec-title"><h2>這天的庫存異動</h2></div>
-    ${!loaded ? '<div class="empty">載入中…</div>' : groups.length ? groups.map(([l, a]) => `<div class="card" style="margin-bottom:10px"><div class="lab" style="margin:0 0 2px">${l}</div>${a.map(moveRow).join('')}</div>`).join('') : '<div class="empty">這天沒有其他庫存異動（進貨請看上方）</div>'}
+    ${!loaded ? '<div class="empty">載入中…</div>' : groups.length ? groups.map(([l, a]) => `<div class="card" style="margin-bottom:10px"><div class="lab" style="margin:0 0 2px">${l}</div>${a.map(m => moveRow(m)).join('')}</div>`).join('') : '<div class="empty">這天沒有其他庫存異動（進貨請看上方）</div>'}
     <div class="sec-title"><h2>整體狀況</h2></div>
     <div class="stats">
       <div class="card stat"><div class="lbl">目前庫存總值（成本）</div><div class="val">${money(stockVal)}</div></div>
@@ -627,16 +670,17 @@ function viewHome() {
     </div>`;
   return { title: '花花公子 庫存', html };
 }
-function moveRow(mv) {
+function moveRow(mv, del) {
   const it = mv.material_id ? mat(mv.material_id) : prod(mv.product_id);
   const q = +mv.qty_change;
+  const canDel = del && mv.reason !== 'purchase' && mv.reason !== 'sale';
   return `<div class="row"><div><b>${esc(it?.name || '（已刪除）')}</b> <span class="badge">${REASON[mv.reason] || mv.reason}</span>${mv.loss_reason ? ` <span class="badge r">${esc(mv.loss_reason)}</span>` : ''}
     <div class="mut" style="font-size:13.5px">${dm(mv.occurred_on)}${mv.note ? '・' + esc(mv.note) : ''}</div></div>
-    <span class="big ${q >= 0 ? 'pos' : 'neg'}">${q >= 0 ? '+' : ''}${qf(q)} <span style="font-size:14px;font-weight:500">${esc(it?.unit || '')}</span></span></div>`;
+    <span style="display:flex;align-items:center;gap:10px"><span class="big ${q >= 0 ? 'pos' : 'neg'}">${q >= 0 ? '+' : ''}${qf(q)} <span style="font-size:14px;font-weight:500">${esc(it?.unit || '')}</span></span>${canDel ? `<button class="btn sm sec" data-delmv="${mv.id}">刪除</button>` : ''}</span></div>`;
 }
 
 // ====================== 原料 ======================
-function viewMaterials() {
+function matListHtml() {
   const s = UI.mSearch.trim().toLowerCase();
   let list = D.materials.filter(m => (UI.showArchived || !m.archived) && (!UI.mCat || m.category_id === UI.mCat)
     && (!s || [m.name, m.code, sup(m.supplier_id)?.name].some(x => String(x || '').toLowerCase().includes(s))));
@@ -647,11 +691,14 @@ function viewMaterials() {
       <div class="sub">${esc(cat(m.category_id)?.name || '未分類')}・${esc(sup(m.supplier_id)?.name || '未設定供應商')}</div><div class="sub">平均成本 ${money(m.avg_cost)} / ${esc(m.unit)}</div></div>
       <div class="right"><div class="big ${low ? 'neg' : ''}">${qf(qn)}</div><div class="mut" style="font-size:13px">${esc(m.unit)}${low ? '・不足' : ''}</div></div></button>`;
   }).join('');
+  return list.length ? `<div class="grid ${UI.mView === 'grid' ? 'tiles' : ''}" id="mlist">${items}</div>` : `<div class="empty">${D.materials.length ? '找不到符合的原料' : '還沒有原料，按右上角「＋新增原料」開始建立'}</div>`;
+}
+function viewMaterials() {
   const html = `<div class="toolbar"><input class="search" id="ms" placeholder="搜尋原料名稱、編號、供應商" value="${esc(UI.mSearch)}">
       <div class="seg"><button class="${UI.mView === 'list' ? 'on' : ''}" data-act="mView" data-v="list">清單</button><button class="${UI.mView === 'grid' ? 'on' : ''}" data-act="mView" data-v="grid">圖片牆</button></div></div>
     <div class="chips"><button class="chip ${!UI.mCat ? 'on' : ''}" data-act="mCat" data-v="">全部</button>${cats('material').map(c => `<button class="chip ${UI.mCat === c.id ? 'on' : ''}" data-act="mCat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
-    ${list.length ? `<div class="grid ${UI.mView === 'grid' ? 'tiles' : ''}" id="mlist">${items}</div>` : `<div class="empty">${D.materials.length ? '找不到符合的原料' : '還沒有原料，按右上角「＋新增原料」開始建立'}</div>`}`;
-  setTimeout(() => { const el = $('#ms'); if (el) el.oninput = () => { UI.mSearch = el.value; const pos = el.selectionStart; render(); const n = $('#ms'); n.focus(); n.setSelectionRange(pos, pos); }; });
+    <div id="mlist-wrap">${matListHtml()}</div>`;
+  setTimeout(() => bindSearch($('#ms'), val => { UI.mSearch = val; const w = $('#mlist-wrap'); if (w) { w.innerHTML = matListHtml(); bindActions(w); } }));
   return { title: '原料', action: `<button class="btn sm" data-act="newMaterial">${I.plus}新增原料</button>`, html };
 }
 
@@ -673,6 +720,8 @@ function materialForm(m, onSaved) {
       <div class="f" style="margin:0"><label>數量</label><input class="in" id="f-oq" inputmode="decimal" placeholder="0"></div>
       <div class="f" style="margin:0"><label>每單位成本</label><input class="in" id="f-oc" inputmode="decimal" placeholder="例如：35"></div></div>
       <p class="hint">以前買的、現在手上還有的，填在這裡當作期初庫存，不會算進今天的支出</p></div>` : ''}
+    ${!isNew ? `<div class="box"><div class="fr"><div class="f" style="margin:0"><label>平均成本（每${esc(m.unit)}）</label><input class="in" id="f-avg" inputmode="decimal" value="${r2(+m.avg_cost)}"></div><div></div></div>
+      <p class="hint">平常系統會依進貨自動計算。如果之前期初庫存沒填成本、或成本明顯不對，可以在這裡手動修正</p></div>` : ''}
     <div class="f"><label>編號（選填）</label><input class="in" id="f-code" value="${esc(m.code || '')}"></div>
     <div class="f"><label>備註</label><textarea class="in" id="f-note">${esc(m.note || '')}</textarea></div>
     ${!isNew ? `<button class="btn ${m.archived ? 'sec' : 'danger'}" style="width:100%" id="f-arch">${m.archived ? '重新啟用這項原料' : '停用這項原料'}</button><p class="hint">停用後不會出現在清單和選單，紀錄都會保留</p>` : ''}`;
@@ -687,10 +736,15 @@ function materialForm(m, onSaved) {
         purchase_unit: punit || null, purchase_factor: punit ? (num(v(el, '#f-pf')) || 1) : 1, code: v(el, '#f-code').trim() || null, note: v(el, '#f-note').trim() || null, photos: pe.get() };
       let id = m.id;
       if (isNew) {
+        const oq = num(v(el, '#f-oq')), oc = numOrNull(v(el, '#f-oc'));
+        if (oq > 0 && oc == null) throw new Error('有填期初數量時，請也填「每單位成本」。不確定的話填大概的進價，之後可以修正');
         id = (await q(sb.from('materials').insert(row).select().single())).id;
-        const oq = num(v(el, '#f-oq'));
-        if (oq > 0) await q(sb.rpc('adjust_stock', { p_material: id, p_product: null, p_qty_change: oq, p_reason: 'opening', p_note: '期初庫存', p_unit_cost: num(v(el, '#f-oc')) }));
-      } else await q(sb.from('materials').update(row).eq('id', id));
+        if (oq > 0) await q(sb.rpc('adjust_stock', { p_material: id, p_product: null, p_qty_change: oq, p_reason: 'opening', p_note: '期初庫存', p_unit_cost: oc, p_date: today() }));
+      } else {
+        const a = numOrNull(v(el, '#f-avg'));
+        if (a != null && a !== r2(+m.avg_cost)) { if (a < 0) throw new Error('成本不能是負數'); row.avg_cost = a; }
+        await q(sb.from('materials').update(row).eq('id', id));
+      }
       md.close(); await refresh(); toast('已儲存'); onSaved && onSaved(id);
     }
   });
@@ -721,16 +775,23 @@ function materialDetail(id) {
   openModal({ title: m.name, body, wide: true, cancelText: '關閉', okText: '編輯', onOk: async md => { md.close(); materialForm(m); },
     onMount: (md, el) => {
       $$('[data-a]', el).forEach(b => b.onclick = () => adjustForm({ material: m, mode: b.dataset.a, onDone: () => { md.close(); materialDetail(id); } }));
-      loadHistory({ material_id: id }, $('#hist', el));
+      loadHistory({ material_id: id }, $('#hist', el), () => { md.close(); materialDetail(id); });
     } });
 }
 
-async function loadHistory(filter, el) {
+async function loadHistory(filter, el, onChanged) {
   try {
     let qq = sb.from('stock_movements').select('*');
     Object.entries(filter).forEach(([k, val]) => qq = qq.eq(k, val));
-    const rows = await q(qq.order('created_at', { ascending: false }).limit(100));
-    el.innerHTML = rows.length ? rows.map(moveRow).join('') : '<div class="mut">還沒有紀錄</div>';
+    const rows = await q(qq.order('occurred_on', { ascending: false }).order('created_at', { ascending: false }).limit(150));
+    el.innerHTML = (rows.length ? rows.map(r => moveRow(r, true)).join('') : '<div class="mut">還沒有紀錄</div>')
+      + '<p class="hint">進貨和銷售請到進貨單、銷售明細刪除；其他紀錄可以在這裡刪除，庫存和成本會自動重算</p>';
+    $$('[data-delmv]', el).forEach(b => b.onclick = async () => {
+      const mv = rows.find(r => r.id === b.dataset.delmv);
+      const msg = mv.reason === 'produce_in' || mv.reason === 'produce_out' ? '刪除這次「製作」？成品會扣回、用掉的原料會加回庫存。' : `刪除這筆「${REASON[mv.reason] || mv.reason}」紀錄？庫存會還原。`;
+      if (!(await confirmBox(msg, '刪除'))) return;
+      guard(async () => { await q(sb.rpc('delete_movement', { p_id: mv.id })); await refresh(); toast('已刪除'); onChanged ? onChanged() : loadHistory(filter, el); });
+    });
   } catch (e) { el.innerHTML = `<div class="neg">${esc(errMsg(e))}</div>`; }
 }
 
@@ -770,7 +831,7 @@ function lossPick() {
   const m = openModal({ title: '報損：選擇品項', body: `<input class="search" id="lp-s" placeholder="搜尋" style="width:100%;margin-bottom:12px"><div id="lp-l"></div>` , onMount: (md, el) => {
     const draw = () => { const s = v(el, '#lp-s').toLowerCase(); $('#lp-l', el).innerHTML = list.filter(o => o.x.name.toLowerCase().includes(s)).map(o => `<button class="item" style="margin-bottom:8px" data-t="${o.t}" data-id="${o.x.id}">${photo(o.x.photos)}<div class="meta"><div class="name">${esc(o.x.name)}</div><div class="sub">${o.t === 'p' ? '成品' : '原料'}・庫存 ${qf(o.t === 'p' ? pQty(o.x.id) : mQty(o.x.id))} ${esc(o.x.unit)}</div></div></button>`).join('') || '<div class="empty">沒有品項</div>';
       $$('[data-t]', el).forEach(b => b.onclick = () => { md.close(); adjustForm(b.dataset.t === 'p' ? { product: prod(b.dataset.id), mode: 'loss' } : { material: mat(b.dataset.id), mode: 'loss' }); }); };
-    $('#lp-s', el).oninput = draw; draw(); } });
+    bindSearch($('#lp-s', el), draw); draw(); } });
 }
 
 // ====================== 盤點 ======================
@@ -788,7 +849,7 @@ function stocktake() {
         $$('[data-k]', el).forEach(i => i.oninput = () => { st.changes[i.dataset.k] = i.value; const [t, id] = i.dataset.k.split(':'); const cur = t === 'm' ? mQty(id) : pQty(id); i.parentElement.classList.toggle('chg', i.value !== '' && num(i.value) !== r2(cur)); });
       };
       $$('#st-seg button', el).forEach(b => b.onclick = () => { st.t = b.dataset.t; $$('#st-seg button', el).forEach(x => x.classList.toggle('on', x === b)); draw(); });
-      $('#st-s', el).oninput = draw; draw();
+      bindSearch($('#st-s', el), draw); draw();
     },
     onOk: async md => {
       const todo = Object.entries(st.changes).filter(([, val]) => String(val).trim() !== '').map(([k, val]) => { const [t, id] = k.split(':'); const cur = t === 'm' ? mQty(id) : pQty(id); return { t, id, d: r2(num(val) - cur) }; }).filter(x => x.d !== 0);
@@ -799,7 +860,7 @@ function stocktake() {
 }
 
 // ====================== 商品 ======================
-function viewProducts() {
+function prodListHtml() {
   const s = UI.pSearch.trim().toLowerCase();
   const list = D.products.filter(p => (UI.showArchived || !p.archived) && (!UI.pCat || p.category_id === UI.pCat) && (!s || p.name.toLowerCase().includes(s)));
   const items = list.map(p => {
@@ -811,11 +872,14 @@ function viewProducts() {
       <div class="sub">成本 ${money(c)}・<span class="pos">毛利 ${money(gp)}（${rate.toFixed(1)}%）</span></div><div class="sub ${low ? 'neg' : ''}">${avTxt}</div></div>
       <div class="right"><div class="big pos">${money(price)}</div></div></button>`;
   }).join('');
+  return list.length ? `<div class="grid ${UI.pView === 'grid' ? 'tiles' : ''}">${items}</div>` : `<div class="empty">${D.products.length ? '找不到符合的商品' : '還沒有商品，按右上角「＋新增商品」開始建立'}</div>`;
+}
+function viewProducts() {
   const html = `<div class="toolbar"><input class="search" id="ps" placeholder="搜尋商品名稱" value="${esc(UI.pSearch)}">
       <div class="seg"><button class="${UI.pView === 'list' ? 'on' : ''}" data-act="pView" data-v="list">清單</button><button class="${UI.pView === 'grid' ? 'on' : ''}" data-act="pView" data-v="grid">圖片牆</button></div></div>
     <div class="chips"><button class="chip ${!UI.pCat ? 'on' : ''}" data-act="pCat" data-v="">全部</button>${cats('product').map(c => `<button class="chip ${UI.pCat === c.id ? 'on' : ''}" data-act="pCat" data-v="${c.id}">${esc(c.name)}</button>`).join('')}</div>
-    ${list.length ? `<div class="grid ${UI.pView === 'grid' ? 'tiles' : ''}">${items}</div>` : `<div class="empty">${D.products.length ? '找不到符合的商品' : '還沒有商品，按右上角「＋新增商品」開始建立'}</div>`}`;
-  setTimeout(() => { const el = $('#ps'); if (el) el.oninput = () => { UI.pSearch = el.value; const pos = el.selectionStart; render(); const n = $('#ps'); n.focus(); n.setSelectionRange(pos, pos); }; });
+    <div id="plist-wrap">${prodListHtml()}</div>`;
+  setTimeout(() => bindSearch($('#ps'), val => { UI.pSearch = val; const w = $('#plist-wrap'); if (w) { w.innerHTML = prodListHtml(); bindActions(w); } }));
   return { title: '商品', action: `<button class="btn sm" data-act="newProduct">${I.plus}新增商品</button>`, html };
 }
 
@@ -824,7 +888,7 @@ function productForm(p) {
   p = p || { kind: 'made', unit: '份', price: 0, recipe_yield: 1, photos: [] };
   const pe = photoEditor(p.photos);
   const st = { kind: p.kind, rec: recipeOf(p.id).map(r => ({ id: r.material_id, q: r.qty })), bun: bundleOf(p.id).map(b => ({ id: b.product_id, q: b.qty })) };
-  if (isNew) st.rec = [{ id: '', q: 1 }];
+  if (isNew) st.rec = [{ id: '', q: '' }];
   const body = `
     <div class="box"><div class="lab">照片</div>${pe.html}</div>
     <div class="f"><label>商品名稱 *</label><input class="in" id="p-name" value="${esc(p.name)}" placeholder="例如：苔球、油柑汁 400ml"></div>
@@ -842,7 +906,9 @@ function productForm(p) {
       <div class="sum"><span>每組成本</span><b id="p-bc">—</b></div></div>
     <div id="p-made" class="box"><label class="check"><input type="checkbox" id="p-tb" ${p.track_batch ? 'checked' : ''}><span>記錄批次與到期日（加工食品，例如油柑汁）</span></label>
       <div class="fr" style="margin-top:12px"><div class="f" style="margin:0"><label>保存天數</label><input class="in" id="p-sl" inputmode="numeric" value="${p.shelf_life_days ?? ''}" placeholder="例如：7"></div>
-      <div class="f" style="margin:0"><label>最低庫存（低於會提醒）</label><input class="in" id="p-min" inputmode="decimal" value="${p.min_stock ?? ''}"></div></div></div>
+      <div class="f" style="margin:0"><label>最低庫存（低於會提醒）</label><input class="in" id="p-min" inputmode="decimal" value="${p.min_stock ?? ''}"></div></div>
+      ${!isNew ? `<div class="fr" style="margin-top:12px"><div class="f" style="margin:0"><label>成品平均成本（每${esc(p.unit)}）</label><input class="in" id="p-avg" inputmode="decimal" value="${r2(+p.avg_cost)}"></div><div></div></div>
+      <p class="hint">製作時會依原料成本自動計算；如果原料成本之前填錯，可以在這裡手動修正</p>` : ''}</div>
     <div class="sum tot" style="padding:4px 4px 14px"><span>毛利</span><span id="p-gp">—</span></div>
     <div class="f"><label>備註</label><textarea class="in" id="p-note">${esc(p.note || '')}</textarea></div>
     ${!isNew ? `<button class="btn ${p.archived ? 'sec' : 'danger'}" style="width:100%" id="p-arch">${p.archived ? '重新啟用這個商品' : '停用這個商品'}</button>` : ''}`;
@@ -860,19 +926,15 @@ function productForm(p) {
         $('#p-gp', el).innerHTML = price > 0 ? `${money(price - c)}（${((price - c) / price * 100).toFixed(1)}%）` : '—';
       };
       const drawRec = () => {
-        $('#p-rl', el).innerHTML = st.rec.map((r, i) => `<div class="rec-it"><select class="in" data-ri="${i}">${matOpts(r.id)}</select><input class="in" inputmode="decimal" data-rq="${i}" value="${r.q}" placeholder="用量"><button type="button" class="x" data-rx="${i}">×</button></div>`).join('') || '<p class="hint">還沒有加入原料</p>';
-        $$('[data-ri]', el).forEach(s => s.onchange = () => {
-          const i = +s.dataset.ri;
-          if (s.value === '__new') { s.value = st.rec[i].id; materialForm(null, nid => { st.rec[i].id = nid; drawRec(); }); return; }
-          st.rec[i].id = s.value; calc();
-        });
+        $('#p-rl', el).innerHTML = st.rec.map((r, i) => `<div class="rec-it">${pickBtn('data-ri', i, r.id ? 'm:' + r.id : '', '點這裡選原料')}<input class="in" inputmode="decimal" data-rq="${i}" value="${r.q}" placeholder="用量"><button type="button" class="x" data-rx="${i}">×</button></div>`).join('') || '<p class="hint">還沒有加入原料</p>';
+        $$('[data-ri]', el).forEach(b => b.onclick = () => { const i = +b.dataset.ri; pickItem({ onPick: k => { st.rec[i].id = k.slice(2); drawRec(); } }); });
         $$('[data-rq]', el).forEach(s => s.oninput = () => { st.rec[+s.dataset.rq].q = s.value; calc(); });
         $$('[data-rx]', el).forEach(b => b.onclick = () => { st.rec.splice(+b.dataset.rx, 1); drawRec(); });
         calc();
       };
       const drawBun = () => {
-        $('#p-bl', el).innerHTML = st.bun.map((r, i) => `<div class="rec-it"><select class="in" data-bi="${i}">${prodOpts(r.id)}</select><input class="in" inputmode="decimal" data-bq="${i}" value="${r.q}" placeholder="數量"><button type="button" class="x" data-bx="${i}">×</button></div>`).join('') || '<p class="hint">還沒有加入商品</p>';
-        $$('[data-bi]', el).forEach(s => s.onchange = () => { st.bun[+s.dataset.bi].id = s.value; calc(); });
+        $('#p-bl', el).innerHTML = st.bun.map((r, i) => `<div class="rec-it">${pickBtn('data-bi', i, r.id ? 'p:' + r.id : '', '點這裡選商品')}<input class="in" inputmode="decimal" data-bq="${i}" value="${r.q}" placeholder="數量"><button type="button" class="x" data-bx="${i}">×</button></div>`).join('') || '<p class="hint">還沒有加入商品</p>';
+        $$('[data-bi]', el).forEach(b => b.onclick = () => { const i = +b.dataset.bi; pickItem({ types: ['p'], title: '選擇商品', allowNew: false, prodFilter: x => x.id !== p.id && x.kind !== 'bundle', onPick: k => { st.bun[i].id = k.slice(2); drawBun(); } }); });
         $$('[data-bq]', el).forEach(s => s.oninput = () => { st.bun[+s.dataset.bq].q = s.value; calc(); });
         $$('[data-bx]', el).forEach(b => b.onclick = () => { st.bun.splice(+b.dataset.bx, 1); drawBun(); });
         calc();
@@ -899,6 +961,7 @@ function productForm(p) {
         shelf_life_days: st.kind === 'made' && $('#p-tb', el).checked ? (parseInt(v(el, '#p-sl')) || null) : null,
         min_stock: st.kind === 'made' ? numOrNull(v(el, '#p-min')) : null, note: v(el, '#p-note').trim() || null, photos: pe.get() };
       let id = p.id;
+      if (!isNew && st.kind === 'made' && $('#p-avg', el)) { const a = numOrNull(v(el, '#p-avg')); if (a != null && a !== r2(+p.avg_cost)) { if (a < 0) throw new Error('成本不能是負數'); row.avg_cost = a; } }
       if (isNew) id = (await q(sb.from('products').insert(row).select().single())).id;
       else await q(sb.from('products').update(row).eq('id', id));
       await q(sb.from('recipe_items').delete().eq('product_id', id));
@@ -920,7 +983,7 @@ function productDetail(id) {
     ${(p.photos || []).length ? `<div class="gallery">${p.photos.map(x => `<img src="${esc(URLS.get(x) || '')}" alt="">`).join('')}</div>` : ''}
     <div class="stats" style="margin-bottom:14px">
       <div class="card stat"><div class="lbl">售價</div><div class="val">${money(p.price)}</div></div>
-      <div class="card stat"><div class="lbl">成本／毛利</div><div class="val" style="font-size:22px">${money(c)} ／ ${money(p.price - c)}</div><div class="mut" style="font-size:13px;margin-top:4px">毛利率 ${p.price > 0 ? ((p.price - c) / p.price * 100).toFixed(1) : '—'}%</div></div>
+      <div class="card stat"><div class="lbl">成本／毛利</div><div class="val" style="font-size:22px">${money(c)} ／ ${money(p.price - c)}</div><div class="mut" style="font-size:13px;margin-top:4px">毛利率 ${p.price > 0 ? ((p.price - c) / p.price * 100).toFixed(1) : '—'}%${p.kind === 'made' ? `・照目前配方 ${money(recipeCost(p))}` : ''}</div></div>
       <div class="card stat"><div class="lbl">${p.kind === 'made' ? '成品庫存' : '目前可做'}</div><div class="val">${av == null ? '—' : qf(av)} <span style="font-size:16px">${esc(p.unit)}</span></div></div>
     </div>
     <div class="card" style="margin-bottom:14px"><div class="row"><b>${p.kind === 'bundle' ? '組合內容' : '配方（每' + esc(p.unit) + '）'}</b><span class="badge ${p.kind === 'made' ? 'g' : p.kind === 'bundle' ? 'b' : ''}">${KIND_LABEL[p.kind]}</span></div>${recipeRows || '<div class="mut" style="padding:10px 0">尚未設定</div>'}</div>
@@ -933,7 +996,7 @@ function productDetail(id) {
         const done = () => { md.close(); productDetail(id); };
         if (b.dataset.a === 'make') produceForm(id, done); else adjustForm({ product: p, mode: b.dataset.a, onDone: done });
       });
-      const h = $('#hist', el); if (h) loadHistory({ product_id: id }, h);
+      const h = $('#hist', el); if (h) loadHistory({ product_id: id }, h, () => { md.close(); productDetail(id); });
     } });
 }
 
@@ -979,8 +1042,49 @@ function purchaseCard(pu) {
   return `<button class="item" data-act="purDetail" data-id="${pu.id}">${(pu.photos || []).length ? photo(pu.photos) : `<div class="ph">${I.truck}</div>`}<div class="meta"><div class="name">${esc(s?.name || '未指定供應商')}</div>
     <div class="sub">${dm(pu.purchased_on)}・${esc(summary)}</div><div class="sub">${pay}${pu.has_invoice ? '<span class="badge b">有發票</span>' : ''}</div></div><div class="right"><div class="big">${money(pu.total)}</div></div></button>`;
 }
+const EXPM = { anchor: null, key: '', rows: null, cat: '' };
+async function loadExpMonth(ym) {
+  EXPM.key = ym; EXPM.rows = null;
+  const [s0, e0] = periodRange('month', ym + '-01');
+  try { const rows = await fetchAll(() => sb.from('expenses').select('*').gte('spent_on', s0).lte('spent_on', e0).order('spent_on', { ascending: false }));
+    if (EXPM.key === ym) EXPM.rows = rows; }
+  catch (e) { if (EXPM.key === ym) EXPM.rows = { err: errMsg(e) }; }
+  if (UI.tab === 'purchases' && UI.purMode === 'exp' && EXPM.key === ym) render();
+}
+function viewExpenses(seg) {
+  const ym = (EXPM.anchor || today()).slice(0, 7), [s0, e0] = periodRange('month', ym + '-01');
+  const action = `<button class="btn sm" data-act="newExpense">${I.plus}新增支出</button>`;
+  const head = seg + `<div class="daybar"><button class="dnav" data-act="expShift" data-n="-1">‹</button><button class="dmid" data-act="expPick"><span class="d1">${ym.slice(0, 4)} 年 ${+ym.slice(5)} 月</span><span class="d2">其他支出（不含進貨）</span></button><button class="dnav" data-act="expShift" data-n="1">›</button>
+    ${ym === today().slice(0, 7) ? '' : '<button class="btn sm sec" data-act="expNow">回到本月</button>'}</div>`;
+  if (EXPM.key !== ym) { setTimeout(() => loadExpMonth(ym)); return { title: '進貨與支出', action, html: head + '<div class="empty">載入中…</div>' }; }
+  if (!EXPM.rows) return { title: '進貨與支出', action, html: head + '<div class="empty">載入中…</div>' };
+  if (EXPM.rows.err) return { title: '進貨與支出', action, html: head + `<div class="empty neg">${esc(EXPM.rows.err)}</div>` };
+  const items = [...EXPM.rows.map(x => ({ d: x.spent_on, c: cat(x.category_id)?.name || '未分類', amt: +x.amount, note: x.note, method: x.method, inv: x.has_invoice, ev: x.event_id, id: x.id })),
+    ...D.events.filter(ev => +ev.booth_fee && ev.start_date >= s0 && ev.start_date <= e0).map(ev => ({ d: ev.start_date, c: '攤位費', amt: +ev.booth_fee, note: ev.name, booth: ev.id }))];
+  const byCat = {}; items.forEach(x => byCat[x.c] = (byCat[x.c] || 0) + x.amt);
+  const total = items.reduce((t, x) => t + x.amt, 0);
+  const shown = items.filter(x => !EXPM.cat || x.c === EXPM.cat).sort((a, b) => b.d.localeCompare(a.d));
+  const days = {}; shown.forEach(x => (days[x.d] = days[x.d] || []).push(x));
+  const html = head + `
+    <div class="stats stats3">
+      <div class="card stat"><div class="lbl">本月其他支出</div><div class="val" style="color:var(--ink)">${money(total)}</div><div class="mut" style="font-size:13px;margin-top:4px">${items.length} 筆</div></div>
+      <div class="card stat"><div class="lbl">最大一項</div><div class="val" style="color:var(--ink);font-size:22px">${esc(Object.entries(byCat).sort((a, b) => b[1] - a[1])[0]?.[0] || '—')}</div><div class="mut" style="font-size:13px;margin-top:4px">${money(Object.values(byCat).sort((a, b) => b - a)[0] || 0)}</div></div>
+      <div class="card stat"><div class="lbl">${EXPM.cat ? esc(EXPM.cat) + '合計' : '有發票的支出'}</div><div class="val" style="color:var(--ink)">${money(EXPM.cat ? (byCat[EXPM.cat] || 0) : items.filter(x => x.inv).reduce((t, x) => t + x.amt, 0))}</div></div>
+    </div>
+    ${items.length ? `<div class="sec-title"><h2>各分類合計</h2></div><div class="card">${rankBars(Object.entries(byCat).sort((a, b) => b[1] - a[1]), C_COST, total)}</div>` : ''}
+    <div class="sec-title"><h2>明細</h2></div>
+    <div class="chips"><button class="chip ${!EXPM.cat ? 'on' : ''}" data-act="expCat" data-v="">全部</button>${Object.keys(byCat).map(c => `<button class="chip ${EXPM.cat === c ? 'on' : ''}" data-act="expCat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    ${shown.length ? Object.entries(days).map(([d, list]) => `<div class="card" style="margin-bottom:10px"><div class="row" style="padding-top:0"><b>${fmtDate(d)}</b><span class="mut">${money(list.reduce((t, x) => t + x.amt, 0))}</span></div>
+      ${list.map(x => x.booth ? `<div class="row" data-act="editEvent" data-id="${x.booth}" style="cursor:pointer"><div><b>攤位費</b> <span class="badge">場次</span><div class="mut" style="font-size:14px">${esc(x.note)}・在場次裡修改</div></div><b class="big neg">−${money(x.amt)}</b></div>`
+        : `<div class="row" data-act="expEdit" data-id="${x.id}" style="cursor:pointer"><div><b>${esc(x.c)}</b> <span class="badge">${EXP_METHOD[x.method] || x.method || ''}</span>${x.inv ? '<span class="badge b">發票</span>' : ''}${x.ev ? `<span class="badge">${esc(evt(x.ev)?.name || '')}</span>` : ''}<div class="mut" style="font-size:14px">${esc(x.note || '')}</div></div><b class="big neg">−${money(x.amt)}</b></div>`).join('')}</div>`).join('')
+      : `<div class="empty">${items.length ? '這個分類這個月沒有支出' : '這個月還沒有其他支出'}</div>`}
+    <p class="hint" style="text-align:center;margin-top:14px">進貨請看「進貨單」；攤位費是從場次設定帶進來的</p>`;
+  return { title: '進貨與支出', action, html };
+}
 function viewPurchases() {
-  const html = D.purchases.length ? `<div class="grid">${D.purchases.map(purchaseCard).join('')}</div><p class="hint" style="text-align:center;margin-top:14px">這裡列出最近 300 張。要查某一天，請到首頁用上方的日期切換。</p>` : `<div class="empty">還沒有進貨紀錄。按右上角「＋新增進貨」開始記錄。</div>`;
+  const seg = `<div class="toolbar"><div class="seg"><button data-act="purMode" data-v="list" class="${UI.purMode !== 'exp' ? 'on' : ''}">進貨單</button><button data-act="purMode" data-v="exp" class="${UI.purMode === 'exp' ? 'on' : ''}">其他支出</button></div></div>`;
+  if (UI.purMode === 'exp') return viewExpenses(seg);
+  const html = seg + (D.purchases.length ? `<div class="grid">${D.purchases.map(purchaseCard).join('')}</div><p class="hint" style="text-align:center;margin-top:14px">這裡列出最近 300 張。要查某一天，請到首頁用上方的日期切換。</p>` : `<div class="empty">還沒有進貨紀錄。按右上角「＋新增進貨」開始記錄。</div>`);
   return { title: '進貨', action: `<button class="btn sm sec" data-act="payables">應付帳款</button><button class="btn sm" data-act="newPurchase">${I.plus}新增進貨</button>`, html };
 }
 
@@ -1018,21 +1122,17 @@ function purchaseForm() {
       };
       const drawLines = () => {
         const sid = supSel.value;
-        const ms = D.materials.filter(m => !m.archived).sort((a, b) => ((b.supplier_id === sid) - (a.supplier_id === sid)) || byName(a, b));
         $('#u-lines', el).innerHTML = st.lines.map((l, i) => {
           const m = mat(l.id);
           const unitOpt = m ? `<option value="base" ${l.u === 'base' ? 'selected' : ''}>${esc(m.unit)}</option>${m.purchase_unit ? `<option value="p" ${l.u === 'p' ? 'selected' : ''}>${esc(m.purchase_unit)}（=${qf(m.purchase_factor)}${esc(m.unit)}）</option>` : ''}` : '<option>單位</option>';
-          return `<div class="line-it"><div><label class="lab">原料</label><select class="in" data-li="${i}"><option value="">選擇原料</option>${ms.map(x => `<option value="${x.id}" ${x.id === l.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="__new">＋ 新增原料…</option></select></div>
+          return `<div class="line-it"><div><label class="lab">原料</label>${pickBtn('data-li', i, l.id ? 'm:' + l.id : '', '點這裡選原料')}</div>
             <div><label class="lab">數量</label><input class="in" inputmode="decimal" data-lq="${i}" value="${esc(l.q)}"></div>
             <div><label class="lab">單位</label><select class="in" data-lu="${i}">${unitOpt}</select></div>
             <div><label class="lab">單價</label><input class="in" inputmode="decimal" data-lp="${i}" value="${esc(l.price)}" placeholder="${m?.last_cost != null ? '上次 ' + qf(l.u === 'p' ? m.last_cost * m.purchase_factor : m.last_cost) : ''}"><div class="hint" data-amt="${i}"></div></div>
             <button type="button" class="x" data-lx="${i}">×</button></div>`;
         }).join('');
-        $$('[data-li]', el).forEach(s => s.onchange = () => {
-          const i = +s.dataset.li;
-          if (s.value === '__new') { s.value = st.lines[i].id; materialForm(null, nid => { st.lines[i] = { id: nid, q: st.lines[i].q, u: mat(nid)?.purchase_unit ? 'p' : 'base', price: '' }; drawLines(); }); return; }
-          const m = mat(s.value); st.lines[i].id = s.value; st.lines[i].u = m?.purchase_unit ? 'p' : 'base'; drawLines();
-        });
+        $$('[data-li]', el).forEach(b => b.onclick = () => { const i = +b.dataset.li;
+          pickItem({ supplierFirst: sid, onPick: k => { const id = k.slice(2), m = mat(id); st.lines[i].id = id; st.lines[i].u = m?.purchase_unit ? 'p' : 'base'; drawLines(); } }); });
         $$('[data-lq]', el).forEach(s => s.oninput = () => { st.lines[+s.dataset.lq].q = s.value; calc(); });
         $$('[data-lp]', el).forEach(s => s.oninput = () => { st.lines[+s.dataset.lp].price = s.value; calc(); });
         $$('[data-lu]', el).forEach(s => s.onchange = () => { st.lines[+s.dataset.lu].u = s.value; drawLines(); });
@@ -1103,7 +1203,7 @@ function viewSales() {
       if (e && (date < e.start_date || date > (e.end_date || e.start_date))) POS.date = e.start_date <= today() && today() <= (e.end_date || e.start_date) ? today() : e.start_date;
       render();
     };
-    const sr = $('#pos-s'); if (sr) sr.oninput = () => { POS.search = sr.value; drawTiles(); };
+    bindSearch($('#pos-s'), val => { POS.search = val; drawTiles(); });
     drawTiles(); drawCart();
   });
   if (POS.mode === 'list') return { title: '銷售', html: head + salesListHtml() };
@@ -1384,10 +1484,10 @@ function useForm(eventId, onDone) {
       bindDates(el);
       const calc = () => { $('#w-tot', el).textContent = money(st.rows.reduce((s, r) => s + num(r.q) * unitCostOf(r.k), 0)); };
       const draw = () => {
-        $('#w-rows', el).innerHTML = st.rows.map((r, i) => `<div class="rec-it"><select class="in" data-wi="${i}">${optsHtml(r.k)}</select>
+        $('#w-rows', el).innerHTML = st.rows.map((r, i) => `<div class="rec-it">${pickBtn('data-wi', i, r.k, '點這裡選原料或商品')}
           <input class="in" inputmode="decimal" data-wq="${i}" value="${esc(r.q)}" placeholder="數量${r.k ? '（' + esc(unitOf(r.k)) + '）' : ''}"><button type="button" class="x" data-wx="${i}">×</button></div>
           ${r.k ? `<p class="hint" style="margin:-4px 2px 10px">庫存 ${qf(stockOf(r.k) ?? 0)} ${esc(unitOf(r.k))}・每${esc(unitOf(r.k))}成本 ${money(unitCostOf(r.k))}</p>` : ''}`).join('');
-        $$('[data-wi]', el).forEach(s => s.onchange = () => { st.rows[+s.dataset.wi].k = s.value; draw(); });
+        $$('[data-wi]', el).forEach(b => b.onclick = () => { const i = +b.dataset.wi; pickItem({ types: ['m', 'p'], title: '選擇用料', prodFilter: x => x.kind === 'made' || x.kind === 'recipe', onPick: k => { st.rows[i].k = k; draw(); } }); });
         $$('[data-wq]', el).forEach(s => s.oninput = () => { st.rows[+s.dataset.wq].q = s.value; calc(); });
         $$('[data-wx]', el).forEach(b => b.onclick = () => { st.rows.splice(+b.dataset.wx, 1); if (!st.rows.length) st.rows.push({ k: '', q: '' }); draw(); });
         calc();
@@ -1493,7 +1593,7 @@ function bulkSaleForm(ev, defDay) {
         $$('[data-bm]', el).forEach(b => b.onclick = () => { const id = b.dataset.bm; const n = Math.max(0, num(st.qty[id]) - 1); st.qty[id] = n ? String(n) : ''; $(`[data-bq="${id}"]`, el).value = st.qty[id]; mark(id); calc(); });
         calc();
       };
-      $('#b-s', el).oninput = e => { st.search = e.target.value; draw(); };
+      bindSearch($('#b-s', el), val => { st.search = val; draw(); });
       draw();
     },
     onOk: async md => {
@@ -1790,8 +1890,9 @@ function viewMore() {
     <div class="sec-title"><h2>帳號</h2></div>
     <div class="card"><div class="row"><span class="mut">登入帳號</span><span>${esc(USER.email)}</span></div>
       <div class="row"><span class="mut">顯示停用的品項</span><label class="check" style="border:0;padding:0;min-height:0"><input type="checkbox" id="sa" ${UI.showArchived ? 'checked' : ''}></label></div>
-      <div class="btn-row" style="margin-top:12px"><button class="btn sec" data-act="reload">重新整理資料</button><button class="btn danger" data-act="logout">登出</button></div></div>
-    <p class="hint" style="text-align:center;margin-top:20px">花花公子 庫存銷售系統・第三期</p>`;
+      <div class="btn-row" style="margin-top:12px"><button class="btn sec" data-act="reload">重新整理資料</button><button class="btn sec" data-act="recalc">重新計算成本</button><button class="btn danger" data-act="logout">登出</button></div>
+      <p class="hint">「重新計算成本」會依照所有紀錄重算平均成本。覺得成本數字怪怪的時候可以按一次</p></div>
+    <p class="hint" style="text-align:center;margin-top:20px">花花公子 庫存銷售系統・2026/12 版</p>`;
   setTimeout(() => { const s = $('#sa'); if (s) s.onchange = () => { UI.showArchived = s.checked; }; });
   return { title: '設定', html };
 }
@@ -1842,6 +1943,14 @@ const ACT = {
   newExpense: () => expenseForm(null), editExpense: d => expenseForm(DAY.expenses.find(x => x.id === d.id)),
   newIncome: () => incomeForm(null), editIncome: d => incomeForm(DAY.incomes.find(x => x.id === d.id)),
   payables: () => payables(),
+  purMode: d => { UI.purMode = d.v; saveUI(); render(); },
+  expShift: d => { EXPM.anchor = periodShift('month', (EXPM.anchor || today()).slice(0, 7) + '-01', +d.n); EXPM.cat = ''; render(); },
+  expNow: () => { EXPM.anchor = today(); EXPM.cat = ''; render(); },
+  expPick: () => pickDate(EXPM.anchor || today(), val => { EXPM.anchor = val; EXPM.cat = ''; render(); }),
+  expCat: d => { EXPM.cat = d.v; render(); },
+  expEdit: d => expenseForm((EXPM.rows || []).find(x => x.id === d.id)),
+  recalc: async (d, el) => { if (!(await confirmBox('依照所有進貨和異動紀錄，重新計算每項原料和成品的平均成本？手動修正過的成本會被重新計算的結果取代。', '重新計算'))) return;
+    guard(async () => { const n = await q(sb.rpc('recalc_all_costs')); await refresh(); toast(`已重新計算 ${n} 項成本`); }, el); },
   openEvent: d => { const e = evt(d.id); if (!e) return; POS.event = e.id; if (e.channel_id) POS.channel = e.channel_id; POS.mode = 'list'; UI.tab = 'sales'; saveUI(); render(); scrollTo(0, 0); },
   rptKind: d => { RPT.kind = d.v; render(); },
   rptShift: d => { RPT.anchor = periodShift(RPT.kind, RPT.anchor || today(), +d.n); render(); },
